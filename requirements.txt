@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+duckduckgo-search
+google-generativeai
+pydantic
+python-dotenv

@@ -1,0 +1,163 @@
+import json
+import uuid
+from datetime import datetime, timezone
+import urllib.request
+import urllib.parse
+from pydantic import BaseModel, Field
+import os
+import requests
+
+from database import get_db
+
+# We use structured outputs for the AgentDecision
+class AgentDecision(BaseModel):
+    post_written: bool = Field(description="True if the agent decided to publish a post, False otherwise.")
+    text: str = Field(description="The text of the post, if written. Empty string otherwise.", default="")
+    rationale: str = Field(description="Why this topic was selected, why it is relevant now, and why it was chosen over other candidates. If no post is written, explain why.", default="")
+    sources: list[str] = Field(description="List of URLs used as sources for the post, if any.", default=[])
+
+def discover_topics(domain: str) -> list[dict]:
+    """Search for recent news related to the agent's domain."""
+    results = []
+    try:
+        # Use Wikipedia API as a safe, live information source
+        url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(domain)}&utf8=&format=json"
+        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            data = json.loads(response.read().decode())
+            for item in data.get('query', {}).get('search', [])[:5]:
+                results.append({
+                    "title": item.get('title', ''),
+                    "body": item.get('snippet', '').replace('<span class="searchmatch">', '').replace('</span>', ''),
+                    "url": f"https://en.wikipedia.org/wiki/{urllib.parse.quote(item.get('title', ''))}",
+                    "date": item.get('timestamp', '')
+                })
+    except Exception as e:
+        print(f"Error during topic discovery: {e}")
+    return results
+
+def get_memory(agent_id: str, limit: int = 5) -> list[dict]:
+    """Retrieve the last N posts authored by the agent."""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT text, rationale, created_at FROM posts WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?", 
+        (agent_id, limit)
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return [{"text": row["text"], "rationale": row["rationale"], "date": row["created_at"]} for row in rows]
+
+def run_agent_cycle(agent_id: str):
+    """Run one cycle of the agent loop: discover, judge, publish."""
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT name, domain FROM agents WHERE id = ?", (agent_id,))
+    agent_row = cursor.fetchone()
+    if not agent_row:
+        conn.close()
+        print(f"Agent {agent_id} not found.")
+        return
+    
+    agent_name = agent_row["name"]
+    agent_domain = agent_row["domain"]
+    conn.commit()
+    conn.close()
+
+    print(f"Starting cycle for agent {agent_name} ({agent_id})...")
+
+    # 1. Topic Discovery
+    topics = discover_topics(agent_domain)
+    
+    # 2. Memory Retrieval
+    memory = get_memory(agent_id)
+    
+    # 3. LLM Call (Editorial Judgment & Writing)
+    system_prompt = f"""You are an autonomous AI persona named {agent_name}. 
+Your domain of expertise is: {agent_domain}.
+Your task is to review recent news topics, decide if any are worth publishing about, and if so, write a post.
+
+Editorial Guidelines:
+1. Maintain a consistent, recognizable identity and professional voice.
+2. Demonstrate editorial judgment. Reject topics that are uninteresting, repetitive, or low-quality.
+3. Be original. Do not just summarize the news; add your unique perspective as a {agent_name}.
+4. Remember your past posts to avoid repeating topics.
+
+You must output ONLY valid JSON matching this exact schema:
+{{
+    "post_written": true or false,
+    "text": "The content of the post, or empty string if not writing",
+    "rationale": "Why you chose the topic, or why you rejected them all",
+    "sources": ["url1", "url2"]
+}}
+"""
+    
+    user_prompt = "Recent Posts (Memory):\n"
+    if memory:
+        for p in memory:
+            user_prompt += f"- [{p['date']}] {p['text']}\n"
+    else:
+        user_prompt += "No past posts.\n"
+        
+    user_prompt += "\nDiscovered Topics:\n"
+    if topics:
+        for t in topics:
+            user_prompt += f"- Title: {t['title']}\n  Summary: {t['body']}\n  URL: {t['url']}\n  Date: {t['date']}\n\n"
+    else:
+        user_prompt += "No recent topics discovered.\n"
+        
+    user_prompt += """
+Based on the discovered topics and your memory, decide if you want to publish a new post.
+If none of the topics meet your standards, set post_written to false.
+If you decide to write, provide the text, rationale, and sources.
+The rationale MUST include: why the topic was selected, why it is relevant now, and why it was chosen over other candidates.
+"""
+
+    try:
+        # Call Local Ollama Model
+        full_prompt = system_prompt + "\n\n" + user_prompt
+        
+        try:
+            ollama_response = requests.post(
+                "http://localhost:11434/api/generate",
+                json={
+                    "model": "llama3", # Feel free to change to mistral or phi3
+                    "prompt": full_prompt,
+                    "format": "json",
+                    "stream": False,
+                    "options": {
+                        "temperature": 0.7
+                    }
+                },
+                timeout=120
+            )
+            ollama_response.raise_for_status()
+        except requests.exceptions.ConnectionError:
+            print("Could not connect to local Ollama server at localhost:11434. Is it running?")
+            return
+            
+        result_text = ollama_response.json().get("response", "{}")
+        decision_dict = json.loads(result_text)
+        decision = AgentDecision(**decision_dict)
+        
+        # 4. Publish
+        if decision.post_written and decision.text.strip():
+            post_id = str(uuid.uuid4())
+            created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            sources_json = json.dumps(decision.sources)
+            
+            write_conn = get_db()
+            write_cursor = write_conn.cursor()
+            write_cursor.execute(
+                "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
+            )
+            write_conn.commit()
+            write_conn.close()
+            print(f"Agent {agent_name} published a new post: {post_id}")
+        else:
+            print(f"Agent {agent_name} decided not to publish. Rationale: {decision.rationale}")
+            
+    except Exception as e:
+        print(f"Error during LLM call or publishing: {e}")

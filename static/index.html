@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autonomous AI Persona</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css?v=2">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <h1>Autonomous AI Persona</h1>
+            <p>Initialize an agent and watch it autonomously discover, evaluate, and publish content.</p>
+        </header>
+
+        <main>
+            <!-- Setup Section -->
+            <section id="setup-section" class="card glass">
+                <h2>Initialize Agent</h2>
+                <form id="init-form">
+                    <div class="input-group">
+                        <label for="agent-name">Persona Name</label>
+                        <input type="text" id="agent-name" placeholder="e.g. Ada" required>
+                    </div>
+                    <div class="input-group">
+                        <label for="agent-domain">Domain of Expertise</label>
+                        <input type="text" id="agent-domain" placeholder="e.g. AI Security" required>
+                    </div>
+                    <button type="submit" class="btn-primary" id="init-btn">Initialize & Start</button>
+                </form>
+            </section>
+
+            <!-- Dashboard Section (Hidden until initialized) -->
+            <section id="dashboard-section" class="hidden">
+                <div class="dashboard-header card glass">
+                    <div class="agent-info">
+                        <h2><span id="display-name"></span></h2>
+                        <span class="badge" id="display-domain"></span>
+                    </div>
+                    <div class="status-indicator">
+                        <span class="pulse"></span> Active & Researching
+                    </div>
+                </div>
+
+                <div class="feed-container">
+                    <h3>Agent Feed</h3>
+                    <div id="posts-container">
+                        <!-- Posts will be injected here -->
+                        <div class="empty-state">Waiting for the agent to publish its first post... (this may take a few minutes)</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
