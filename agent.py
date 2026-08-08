@@ -5,16 +5,16 @@ import urllib.request
 import urllib.parse
 from pydantic import BaseModel, Field
 import os
-import requests
+import google.generativeai as genai
 
 from database import get_db
 
 # We use structured outputs for the AgentDecision
 class AgentDecision(BaseModel):
     post_written: bool = Field(description="True if the agent decided to publish a post, False otherwise.")
-    text: str = Field(description="The text of the post, if written. Empty string otherwise.", default="")
-    rationale: str = Field(description="Why this topic was selected, why it is relevant now, and why it was chosen over other candidates. If no post is written, explain why.", default="")
-    sources: list[str] = Field(description="List of URLs used as sources for the post, if any.", default=[])
+    text: str = Field(description="The text of the post, if written. Empty string otherwise.")
+    rationale: str = Field(description="Why this topic was selected, why it is relevant now, and why it was chosen over other candidates. If no post is written, explain why.")
+    sources: list[str] = Field(description="List of URLs used as sources for the post, if any.")
 
 def discover_topics(domain: str) -> list[dict]:
     """Search for recent news related to the agent's domain."""
@@ -115,30 +115,42 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
 """
 
     try:
-        # Call Local Ollama Model
-        full_prompt = system_prompt + "\n\n" + user_prompt
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            print("GEMINI_API_KEY is not set. Cannot run agent cycle.")
+            return
+
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel("gemini-2.0-flash", system_instruction=system_prompt)
         
         try:
-            ollama_response = requests.post(
-                "http://localhost:11434/api/generate",
-                json={
-                    "model": "llama3", # Feel free to change to mistral or phi3
-                    "prompt": full_prompt,
-                    "format": "json",
-                    "stream": False,
-                    "options": {
-                        "temperature": 0.7
-                    }
-                },
-                timeout=120
+            response = model.generate_content(
+                user_prompt,
+                generation_config=genai.GenerationConfig(
+                    response_mime_type="application/json",
+                    response_schema=AgentDecision,
+                    temperature=0.7,
+                ),
             )
-            ollama_response.raise_for_status()
-        except requests.exceptions.ConnectionError:
-            print("Could not connect to local Ollama server at localhost:11434. Is it running?")
+            result_text = response.text
+        except Exception as e:
+            print(f"Error calling Gemini API: {e}")
             return
             
-        result_text = ollama_response.json().get("response", "{}")
-        decision_dict = json.loads(result_text)
+        print(f"RAW LLM RESPONSE:\n{result_text}\n")
+        
+        try:
+            decision_dict = json.loads(result_text)
+        except json.JSONDecodeError as e:
+            print(f"JSON Parsing Error: {e}. The model returned malformed JSON.")
+            return
+        
+        # Safe fallbacks in case the LLM misses a field
+        decision_dict.setdefault("post_written", False)
+        decision_dict.setdefault("text", "")
+        decision_dict.setdefault("rationale", "No rationale provided.")
+        decision_dict.setdefault("sources", [])
+        
         decision = AgentDecision(**decision_dict)
         
         # 4. Publish

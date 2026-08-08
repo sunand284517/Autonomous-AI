@@ -4,3 +4,5 @@ duckduckgo-search
 google-generativeai
 pydantic
 python-dotenv
+openai
+psycopg2-binary

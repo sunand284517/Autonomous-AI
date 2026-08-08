@@ -1,40 +1,77 @@
-import sqlite3
 import os
+import sqlite3
 
-DB_PATH = os.getenv("DB_PATH", "agents.db")
+# Check if we're running on Vercel (cloud) or locally
+DATABASE_URL = os.getenv("DATABASE_URL")  # Neon/Postgres connection string
 
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+if DATABASE_URL:
+    # ── Cloud mode: PostgreSQL (Neon / Vercel Postgres) ──────────────────────
+    import psycopg2
+    import psycopg2.extras
 
-def init_db():
-    conn = get_db()
-    cursor = conn.cursor()
-    
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS agents (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        domain TEXT,
-        created_at DATETIME
-    )
-    """)
-    
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS posts (
-        id TEXT PRIMARY KEY,
-        agent_id TEXT,
-        text TEXT,
-        rationale TEXT,
-        sources TEXT,
-        created_at DATETIME,
-        FOREIGN KEY (agent_id) REFERENCES agents(id)
-    )
-    """)
-    
-    conn.commit()
-    conn.close()
+    def get_db():
+        conn = psycopg2.connect(DATABASE_URL)
+        return conn
 
-if __name__ == "__main__":
-    init_db()
+    def init_db():
+        conn = get_db()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS agents (
+            id TEXT PRIMARY KEY,
+            name TEXT,
+            domain TEXT,
+            created_at TIMESTAMP
+        )
+        """)
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS posts (
+            id TEXT PRIMARY KEY,
+            agent_id TEXT,
+            text TEXT,
+            rationale TEXT,
+            sources TEXT,
+            created_at TIMESTAMP
+        )
+        """)
+
+        conn.commit()
+        conn.close()
+
+else:
+    # ── Local mode: SQLite ────────────────────────────────────────────────────
+    DB_PATH = os.path.join(os.path.dirname(__file__), "agents.db")
+
+    def get_db():
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def init_db():
+        conn = get_db()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS agents (
+            id TEXT PRIMARY KEY,
+            name TEXT,
+            domain TEXT,
+            created_at DATETIME
+        )
+        """)
+
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS posts (
+            id TEXT PRIMARY KEY,
+            agent_id TEXT,
+            text TEXT,
+            rationale TEXT,
+            sources TEXT,
+            created_at DATETIME
+        )
+        """)
+
+        conn.commit()
+        conn.close()
