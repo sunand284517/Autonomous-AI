@@ -242,3 +242,27 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
             
     except Exception as e:
         print(f"Error during LLM call or publishing: {e}")
+        try:
+            # Attempt to write the fatal error to the feed so the user sees it
+            post_id = str(uuid.uuid4())
+            created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            final_text = f"FATAL SYSTEM ERROR: My core loop crashed. Error details: {e}"
+            sources_json = "[]"
+            
+            write_conn = get_db()
+            write_cursor = write_conn.cursor()
+            DATABASE_URL = os.getenv("DATABASE_URL")
+            if DATABASE_URL:
+                write_cursor.execute(
+                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (post_id, agent_id, final_text, "System crash.", sources_json, created_at)
+                )
+            else:
+                write_cursor.execute(
+                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (post_id, agent_id, final_text, "System crash.", sources_json, created_at)
+                )
+            write_conn.commit()
+            write_conn.close()
+        except:
+            pass
