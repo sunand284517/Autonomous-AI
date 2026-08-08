@@ -40,28 +40,51 @@ def get_memory(agent_id: str, limit: int = 5) -> list[dict]:
     """Retrieve the last N posts authored by the agent."""
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute(
-        "SELECT text, rationale, created_at FROM posts WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?", 
-        (agent_id, limit)
-    )
+    DATABASE_URL = os.getenv("DATABASE_URL")
+    if DATABASE_URL:
+        cursor.execute(
+            "SELECT text, rationale, created_at FROM posts WHERE agent_id = %s ORDER BY created_at DESC LIMIT %s", 
+            (agent_id, limit)
+        )
+    else:
+        cursor.execute(
+            "SELECT text, rationale, created_at FROM posts WHERE agent_id = ? ORDER BY created_at DESC LIMIT ?", 
+            (agent_id, limit)
+        )
     rows = cursor.fetchall()
     conn.close()
-    return [{"text": row["text"], "rationale": row["rationale"], "date": row["created_at"]} for row in rows]
+    
+    memory = []
+    for row in rows:
+        if hasattr(row, "keys"):
+            memory.append({"text": row["text"], "rationale": row["rationale"], "date": row["created_at"]})
+        else:
+            memory.append({"text": row[0], "rationale": row[1], "date": row[2]})
+    return memory
 
 def run_agent_cycle(agent_id: str):
     """Run one cycle of the agent loop: discover, judge, publish."""
 
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT name, domain FROM agents WHERE id = ?", (agent_id,))
+    DATABASE_URL = os.getenv("DATABASE_URL")
+    if DATABASE_URL:
+        cursor.execute("SELECT name, domain FROM agents WHERE id = %s", (agent_id,))
+    else:
+        cursor.execute("SELECT name, domain FROM agents WHERE id = ?", (agent_id,))
+        
     agent_row = cursor.fetchone()
     if not agent_row:
         conn.close()
         print(f"Agent {agent_id} not found.")
         return
     
-    agent_name = agent_row["name"]
-    agent_domain = agent_row["domain"]
+    if hasattr(agent_row, "keys"):
+        agent_name = agent_row["name"]
+        agent_domain = agent_row["domain"]
+    else:
+        agent_name = agent_row[0]
+        agent_domain = agent_row[1]
     conn.commit()
     conn.close()
 
@@ -172,10 +195,18 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
             
             write_conn = get_db()
             write_cursor = write_conn.cursor()
-            write_cursor.execute(
-                "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
-            )
+            
+            DATABASE_URL = os.getenv("DATABASE_URL")
+            if DATABASE_URL:
+                write_cursor.execute(
+                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
+                )
+            else:
+                write_cursor.execute(
+                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
+                )
             write_conn.commit()
             write_conn.close()
             print(f"Agent {agent_name} published a new post: {post_id}")
