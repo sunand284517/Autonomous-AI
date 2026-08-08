@@ -120,19 +120,30 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
             print("GEMINI_API_KEY is not set. Cannot run agent cycle.")
             return
 
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel("gemini-2.0-flash", system_instruction=system_prompt)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        payload = {
+            "contents": [{
+                "parts": [{"text": user_prompt}]
+            }],
+            "systemInstruction": {
+                "parts": [{"text": system_prompt}]
+            },
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.7
+            }
+        }
+        
+        req = urllib.request.Request(
+            url, 
+            data=json.dumps(payload).encode('utf-8'), 
+            headers={'Content-Type': 'application/json'}
+        )
         
         try:
-            response = model.generate_content(
-                user_prompt,
-                generation_config=genai.GenerationConfig(
-                    response_mime_type="application/json",
-                    response_schema=AgentDecision,
-                    temperature=0.7,
-                ),
-            )
-            result_text = response.text
+            with urllib.request.urlopen(req, timeout=120) as response:
+                response_data = json.loads(response.read().decode('utf-8'))
+                result_text = response_data['candidates'][0]['content']['parts'][0]['text']
         except Exception as e:
             print(f"Error calling Gemini API: {e}")
             return
