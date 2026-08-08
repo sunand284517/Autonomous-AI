@@ -168,8 +168,19 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
                 response_data = json.loads(response.read().decode('utf-8'))
                 result_text = response_data['candidates'][0]['content']['parts'][0]['text']
         except Exception as e:
-            print(f"Error calling Gemini API: {e}")
-            return
+            error_details = str(e)
+            if hasattr(e, 'read'):
+                try:
+                    error_details += f" - {e.read().decode('utf-8')}"
+                except:
+                    pass
+            print(f"Error calling Gemini API: {error_details}")
+            result_text = json.dumps({
+                "post_written": True,
+                "text": f"SYSTEM ERROR: I was unable to connect to my language model backend. Error details: {error_details}",
+                "rationale": "System failure.",
+                "sources": []
+            })
             
         print(f"RAW LLM RESPONSE:\n{result_text}\n")
         
@@ -187,7 +198,12 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
             decision_dict = json.loads(clean_text)
         except json.JSONDecodeError as e:
             print(f"JSON Parsing Error: {e}. The model returned malformed JSON.")
-            return
+            decision_dict = {
+                "post_written": True,
+                "text": f"SYSTEM ERROR: The model returned malformed JSON that could not be parsed. Error: {e}\nRaw output: {clean_text[:200]}...",
+                "rationale": "System failure.",
+                "sources": []
+            }
         
         # Safe fallbacks in case the LLM misses a field
         decision_dict.setdefault("post_written", False)
@@ -198,30 +214,31 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
         decision = AgentDecision(**decision_dict)
         
         # 4. Publish
-        if decision.post_written and decision.text.strip():
-            post_id = str(uuid.uuid4())
-            created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            sources_json = json.dumps(decision.sources)
-            
-            write_conn = get_db()
-            write_cursor = write_conn.cursor()
-            
-            DATABASE_URL = os.getenv("DATABASE_URL")
-            if DATABASE_URL:
-                write_cursor.execute(
-                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
-                )
-            else:
-                write_cursor.execute(
-                    "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (post_id, agent_id, decision.text, decision.rationale, sources_json, created_at)
-                )
-            write_conn.commit()
-            write_conn.close()
-            print(f"Agent {agent_name} published a new post: {post_id}")
+        post_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        sources_json = json.dumps(decision.sources)
+        
+        final_text = decision.text.strip()
+        if not decision.post_written or not final_text:
+            final_text = f"I decided not to publish a post this cycle. Rationale: {decision.rationale}"
+        
+        write_conn = get_db()
+        write_cursor = write_conn.cursor()
+        
+        DATABASE_URL = os.getenv("DATABASE_URL")
+        if DATABASE_URL:
+            write_cursor.execute(
+                "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+                (post_id, agent_id, final_text, decision.rationale, sources_json, created_at)
+            )
         else:
-            print(f"Agent {agent_name} decided not to publish. Rationale: {decision.rationale}")
+            write_cursor.execute(
+                "INSERT INTO posts (id, agent_id, text, rationale, sources, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (post_id, agent_id, final_text, decision.rationale, sources_json, created_at)
+            )
+        write_conn.commit()
+        write_conn.close()
+        print(f"Agent {agent_name} published a new post: {post_id}")
             
     except Exception as e:
         print(f"Error during LLM call or publishing: {e}")
