@@ -22,7 +22,7 @@ def discover_topics(domain: str) -> list[dict]:
     try:
         # Use Wikipedia API as a safe, live information source
         url = f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={urllib.parse.quote(domain)}&utf8=&format=json"
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'AutonomousAgent/1.0 (https://github.com/sunand284517)'})
         with urllib.request.urlopen(req, timeout=10) as response:
             data = json.loads(response.read().decode())
             for item in data.get('query', {}).get('search', [])[:5]:
@@ -173,8 +173,18 @@ The rationale MUST include: why the topic was selected, why it is relevant now, 
             
         print(f"RAW LLM RESPONSE:\n{result_text}\n")
         
+        # Clean up markdown formatting if Gemini wrapped the JSON
+        clean_text = result_text.strip()
+        if clean_text.startswith("```json"):
+            clean_text = clean_text[7:]
+        if clean_text.startswith("```"):
+            clean_text = clean_text[3:]
+        if clean_text.endswith("```"):
+            clean_text = clean_text[:-3]
+        clean_text = clean_text.strip()
+        
         try:
-            decision_dict = json.loads(result_text)
+            decision_dict = json.loads(clean_text)
         except json.JSONDecodeError as e:
             print(f"JSON Parsing Error: {e}. The model returned malformed JSON.")
             return
