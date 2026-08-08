@@ -1,0 +1,18 @@
+name: Trigger Agent Cron
+
+on:
+  schedule:
+    # Runs every hour — free alternative to Vercel Pro cron
+    - cron: '0 * * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub UI
+
+jobs:
+  run-agent-cycle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Vercel Cron Endpoint
+        run: |
+          curl -s -o /dev/null -w "HTTP Status: %{http_code}\n" \
+            -X POST \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.VERCEL_APP_URL }}/api/agent/cron"
