@@ -109,8 +109,13 @@ async def init_agent(req: InitRequest):
     conn.commit()
     conn.close()
 
-    # Trigger an immediate first cycle
-    asyncio.create_task(asyncio.to_thread(run_agent_cycle, agent_id))
+    # Trigger the first cycle
+    if IS_VERCEL:
+        # Vercel kills background tasks when the response returns, so we must await it
+        await asyncio.to_thread(run_agent_cycle, agent_id)
+    else:
+        # Locally, we can use background tasks
+        asyncio.create_task(asyncio.to_thread(run_agent_cycle, agent_id))
 
     return InitResponse(agentId=agent_id)
 
